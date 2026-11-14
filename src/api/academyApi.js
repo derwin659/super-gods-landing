@@ -14,7 +14,7 @@ export function uploadAcademyVideo(id, version, file, onProgress, platform = 'we
     xhr.timeout = 600000;
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(Math.round(event.loaded / event.total * 100)); };
     xhr.onload = () => {
-      if (xhr.status === 413) { reject(new Error('El servidor rechazó el video por su tamaño. El máximo de Academy es 35 MB; si tu archivo pesa menos, revisa el límite de carga del servidor.')); return; }
+      if (xhr.status === 413) { reject(new Error('El servidor rechazó el video por su tamaño. El máximo de Academy es 150 MB; si tu archivo pesa menos, revisa el límite de carga del servidor.')); return; }
       let data;
       try { data = JSON.parse(xhr.responseText); } catch { reject(new Error('No se pudo confirmar la subida. Recarga la lección antes de reintentar.')); return; }
       if (xhr.status >= 200 && xhr.status < 300) resolve(data);
