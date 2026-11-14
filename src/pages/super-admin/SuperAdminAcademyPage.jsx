@@ -1,6 +1,7 @@
 import { academyModules, academyModuleId, academyGroups } from '../../utils/academy';
 import { useEffect, useRef, useState } from 'react';
 import { getAcademyAdmin, saveAcademyDraft, publishAcademyLesson, uploadAcademyVideo } from '../../api/academyApi';
+import { academyVideoValidation } from '../../utils/academyVideoValidation';
 import { premiumConfirm } from '../../components/PremiumUi';
 const roles = { OWNER: 'Dueño', ADMIN: 'Administrador', CLIENT: 'Cliente · solo móvil', BARBER: 'Profesional · solo móvil', CASHIER: 'Trabajador de caja · solo móvil' };
 const blank = { title: '', category: '', roles: ['OWNER'], permission: '', minutes: 3, summary: '', steps: '', sortOrder: 1, moduleId: 1, platform: 'both', initialRoute: false };
@@ -12,6 +13,7 @@ export default function SuperAdminAcademyPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(null);
+  const [uploadFeedback, setUploadFeedback] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
@@ -29,7 +31,7 @@ export default function SuperAdminAcademyPage() {
   }, [dirty, busy]);
   async function choose(next) {
     if (dirty && !await premiumConfirm('Tienes cambios sin guardar. ¿Descartarlos?')) return;
-    setRow(next); setForm(formFor(next)); setError(''); setNotice(''); setProgress(null);
+    setRow(next); setForm(formFor(next)); setError(''); setNotice(''); setProgress(null); setUploadFeedback(null);
   }
   function accept(saved) {
     setRow(saved); setForm(formFor(saved));
@@ -40,7 +42,15 @@ export default function SuperAdminAcademyPage() {
   async function save() { return accept(await saveAcademyDraft(row?.id, payload())); }
   async function action(kind, file, platform) {
     if (busy) return;
-    if (kind === 'upload' && (!file || file.size > 35 * 1024 * 1024 || file.type !== 'video/mp4' || !/\.mp4$/i.test(file.name))) { setError('Selecciona un MP4 de hasta 35 MB.'); return; }
+    if (kind === 'upload') {
+      const validation = academyVideoValidation(file);
+      setUploadFeedback({ platform, name: file?.name || '', error: validation, notice: '' });
+      if (validation) {
+        setError(validation); setNotice('');
+        if (fileInput.current[platform]) fileInput.current[platform].value = '';
+        return;
+      }
+    } else setUploadFeedback(null);
     if (kind === 'unpublish' && !await premiumConfirm('¿Retirar esta lección de Academy? Dejará de aparecer al actualizar el catálogo.')) return;
     setBusy(true); setError(''); setNotice('');
     try {
@@ -50,11 +60,16 @@ export default function SuperAdminAcademyPage() {
         setProgress(0);
         accept(await uploadAcademyVideo(saved.id, saved.version, file, setProgress, platform));
         setNotice('Video subido a Cloudinary como borrador. Revisa la vista previa y pulsa Publicar.');
+        setUploadFeedback({ platform, name: file.name, error: '', notice: 'Video cargado como borrador. Revisa la vista previa y pulsa Publicar.' });
       } else if (kind === 'publish') {
         accept(await publishAcademyLesson(saved.id, saved.version, true));
         setNotice('Lección publicada. Aparecerá al actualizar Academy en los dispositivos.');
       } else setNotice('Borrador guardado. La versión publicada no cambió.');
-    } catch (failure) { setError(failure.message || 'No se pudo guardar.'); }
+    } catch (failure) {
+      const message = failure.message || 'No se pudo guardar.';
+      setError(message);
+      if (kind === 'upload') setUploadFeedback({ platform, name: file.name, error: message, notice: '' });
+    }
     finally { setBusy(false); setProgress(null); Object.values(fileInput.current).forEach(input => { if (input) input.value = ''; }); }
   }
   const set = (key, value) => setForm((previous) => ({ ...previous, [key]: value }));
@@ -76,7 +91,7 @@ export default function SuperAdminAcademyPage() {
           <label className="block font-bold">Permiso requerido para administradores<select value={form.permission} onChange={(event) => set('permission', event.target.value)} className="mt-2 w-full rounded-xl border p-3"><option value="">Guía general</option><option value="CASH_ACCESS">Caja</option><option value="AGENDA_ACCESS">Agenda</option><option value="CUSTOMERS_ACCESS">Clientes</option><option value="REPORTS_ACCESS">Reportes</option>{form.permission && !['CASH_ACCESS','AGENDA_ACCESS','CUSTOMERS_ACCESS','REPORTS_ACCESS'].includes(form.permission) && <option value={form.permission}>{form.permission}</option>}</select></label>
           <label className="block font-bold">Pasos de la guía (uno por línea)<textarea required rows={6} value={form.steps} onChange={(event) => set('steps', event.target.value)} className="mt-2 w-full rounded-xl border p-3"/></label>
           <div className="grid grid-cols-2 gap-4"><label className="block font-bold">Minutos de lectura<input type="number" required min={1} max={120} value={form.minutes} onChange={(event) => set('minutes', event.target.value)} className="mt-2 w-full rounded-xl border p-3"/></label><label className="block font-bold">Orden de la lección<input type="number" required min={0} value={form.sortOrder} onChange={(event) => set('sortOrder', event.target.value)} className="mt-2 w-full rounded-xl border p-3"/></label></div>
-          <section className="space-y-4"><h3 className="font-bold">Videos por plataforma</h3><p className="text-sm text-neutral-600">Sube aquí cada versión: MP4 hasta 35 MB, preferible H.264 con subtítulos. Cada carga guarda el borrador; después pulsa Publicar. Si falta una versión, se muestra la guía sin video.</p>{row?.draft.videoUrl && <div className="rounded-xl bg-amber-50 p-3"><p className="text-sm">Video anterior compartido. Se usa donde todavía no hayas subido una versión específica.</p><video controls preload="metadata" src={row.draft.videoUrl} className="mt-2 max-h-60 w-full"/></div>}<div className="grid gap-4 lg:grid-cols-2">{['web','mobile'].map(platform => <div key={platform} className="rounded-2xl border bg-neutral-50 p-4"><h4 className="font-bold">{platform === 'web' ? 'Video web · computadora' : 'Video app móvil · celular'}</h4><p className="mt-1 text-sm text-neutral-600">{form.platform !== 'both' && form.platform !== platform ? 'Esta lección no se muestra en esta plataforma. Puedes preparar su video como borrador.' : 'Esta versión se mostrará en esta plataforma.'}</p><input ref={input => { fileInput.current[platform] = input; }} type="file" accept="video/mp4,.mp4" aria-label={platform === 'web' ? 'Subir video web' : 'Subir video app móvil'} onChange={event => { const file = event.target.files?.[0]; if (file) action('upload', file, platform); }} className="mt-3 w-full"/>{row?.draft.videos?.[platform]?.url ? <video key={row.draft.videos[platform].url} controls playsInline preload="metadata" src={row.draft.videos[platform].url} className="mt-4 max-h-80 w-full rounded-xl bg-black"/> : <p className="mt-3 text-sm">Sin video específico cargado.</p>}</div>)}</div></section>
+          <section className="space-y-4"><h3 className="font-bold">Videos por plataforma</h3><p className="text-sm text-neutral-600">Sube aquí cada versión: MP4 hasta 35 MB, preferible H.264 con subtítulos. Cada carga guarda el borrador; después pulsa Publicar. Si falta una versión, se muestra la guía sin video.</p>{row?.draft.videoUrl && <div className="rounded-xl bg-amber-50 p-3"><p className="text-sm">Video anterior compartido. Se usa donde todavía no hayas subido una versión específica.</p><video controls preload="metadata" src={row.draft.videoUrl} className="mt-2 max-h-60 w-full"/></div>}<div className="grid gap-4 lg:grid-cols-2">{['web','mobile'].map(platform => <div key={platform} className="rounded-2xl border bg-neutral-50 p-4"><h4 className="font-bold">{platform === 'web' ? 'Video web · computadora' : 'Video app móvil · celular'}</h4><p className="mt-1 text-sm text-neutral-600">{form.platform !== 'both' && form.platform !== platform ? 'Esta lección no se muestra en esta plataforma. Puedes preparar su video como borrador.' : 'Esta versión se mostrará en esta plataforma.'}</p>{uploadFeedback?.platform === platform && <div className="mt-3 space-y-2 break-words" aria-live="polite"><p className="text-sm font-bold">{uploadFeedback.name}</p>{uploadFeedback.error && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm font-bold text-red-800">{uploadFeedback.error}</p>}{uploadFeedback.notice && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{uploadFeedback.notice}</p>}{busy && <p role="status" className="text-sm font-bold">{progress === null ? 'Guardando datos de la lección antes de subir el video...' : progress < 100 ? `Subiendo video: ${progress}%` : 'Procesando video. No cierres esta página...'}</p>}</div>}<input ref={input => { fileInput.current[platform] = input; }} type="file" accept="video/mp4,.mp4" aria-label={platform === 'web' ? 'Subir video web' : 'Subir video app móvil'} onChange={event => { const file = event.target.files?.[0]; if (file) action('upload', file, platform); }} className="mt-3 w-full"/>{row?.draft.videos?.[platform]?.url ? <video key={row.draft.videos[platform].url} controls playsInline preload="metadata" src={row.draft.videos[platform].url} className="mt-4 max-h-80 w-full rounded-xl bg-black"/> : <p className="mt-3 text-sm">Sin video específico cargado.</p>}</div>)}</div></section>
           <div className="flex flex-wrap gap-3"><button type="submit" className="rounded-xl border border-neutral-300 px-5 py-3 font-bold">Guardar borrador</button><button type="button" onClick={() => action('publish')} className="rounded-xl bg-amber-400 px-5 py-3 font-black">Publicar{(row?.draft.videoUrl || Object.keys(row?.draft.videos || {}).length) ? ' con video' : ' guía'}</button>{row?.published && <button type="button" onClick={() => action('unpublish')} className="rounded-xl px-4 py-3 font-bold text-red-700">Retirar publicación</button>}</div>
         </fieldset>
         {busy && <p role="status" className="mt-4 font-bold">{progress !== null ? progress < 100 ? `Subiendo: ${progress}%` : 'Procesando en Cloudinary. No cierres esta página...' : 'Guardando...'}</p>}
