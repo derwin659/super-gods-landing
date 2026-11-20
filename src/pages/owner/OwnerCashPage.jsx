@@ -7114,9 +7114,14 @@ export default function OwnerCashPage() {
         }
       }
 
-      offerCustomerWhatsappFollowUp(saleWithWhatsappFallback(approvedSale, sale), {
-        canOpenWhatsapp: currentRole === 'OWNER',
-      });
+      try {
+        await offerCustomerWhatsappFollowUp(saleWithWhatsappFallback(approvedSale, sale), {
+          // The successful approval already validated CASH_APPROVE_SALES on the server.
+          canOpenWhatsapp: true,
+        });
+      } catch {
+        window.alert('La venta ya fue aprobada. No se pudo abrir WhatsApp.');
+      }
       await loadCash(selectedBranchId);
       setFiscalRefreshKey((value) => value + 1);
     } catch (error) {
