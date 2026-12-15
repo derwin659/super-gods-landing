@@ -146,6 +146,9 @@ export default function SuperAdminTenants() {
   const [actionId, setActionId] = useState(null);
   const [editingItem, setEditingItem] = useState(null);
   const [editForm, setEditForm] = useState(null);
+  const [activationItem, setActivationItem] = useState(null);
+  const [activationCycle, setActivationCycle] = useState("MONTHLY");
+  const [activationError, setActivationError] = useState("");
   const [editError, setEditError] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -219,6 +222,14 @@ export default function SuperAdminTenants() {
   async function runAction(item, action) {
     const name = item.businessName || `tenant ${item.tenantId}`;
 
+    if (action === "activate") {
+      const currentCycle = String(item.billingCycle || "MONTHLY").toUpperCase();
+      setActivationItem(item);
+      setActivationCycle(currentCycle === "ANNUAL" ? "YEARLY" : ["MONTHLY", "SEMIANNUAL", "YEARLY"].includes(currentCycle) ? currentCycle : "MONTHLY");
+      setActivationError("");
+      return;
+    }
+
     if (action === "delete") {
       const accepted = window.confirm(
         `Eliminar ${name}? La cuenta quedara inactiva y cancelada, pero se conservara el historial.`
@@ -230,9 +241,6 @@ export default function SuperAdminTenants() {
       setActionId(`${action}-${item.tenantId}`);
       setError("");
 
-      if (action === "activate") {
-        await superAdminApi.activateTenant(item.tenantId);
-      }
       if (action === "suspend") {
         await superAdminApi.suspendTenant(item.tenantId);
       }
@@ -243,6 +251,22 @@ export default function SuperAdminTenants() {
       await load();
     } catch (e) {
       setError(e.message || "No se pudo ejecutar la accion.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  async function confirmActivation() {
+    if (!activationItem) return;
+    try {
+      setActionId(`activate-${activationItem.tenantId}`);
+      setActivationError("");
+      await superAdminApi.activateTenant(activationItem.tenantId, activationCycle);
+      setNotice(`${activationItem.businessName || `Cuenta ${activationItem.tenantId}`} activada por ${activationCycle === "MONTHLY" ? "1 mes" : activationCycle === "SEMIANNUAL" ? "6 meses" : "12 meses"}.`);
+      setActivationItem(null);
+      await load();
+    } catch (e) {
+      setActivationError(e.message || "No se pudo activar la cuenta.");
     } finally {
       setActionId(null);
     }
@@ -428,6 +452,54 @@ export default function SuperAdminTenants() {
           onSave={saveEdit}
         />
       )}
+      {activationItem && (
+        <ActivationModal
+          item={activationItem}
+          cycle={activationCycle}
+          saving={actionId === `activate-${activationItem.tenantId}`}
+          error={activationError}
+          onCycleChange={setActivationCycle}
+          onClose={() => setActivationItem(null)}
+          onActivate={confirmActivation}
+        />
+      )}
+    </div>
+  );
+}
+
+function ActivationModal({ item, cycle, saving, error, onCycleChange, onClose, onActivate }) {
+  const cycleOptions = [
+    ["MONTHLY", "Mensual · 1 mes"],
+    ["SEMIANNUAL", "Semestral · 6 meses"],
+    ["YEARLY", "Anual · 12 meses"],
+  ];
+
+  return (
+    <div className="fixed inset-0 z-[10000] bg-black/45">
+      <button type="button" aria-label="Cerrar" className="absolute inset-0 h-full w-full" onClick={onClose} />
+      <section className="absolute left-1/2 top-1/2 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-[2rem] bg-white p-6 shadow-2xl">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-black uppercase tracking-[0.18em] text-[#C06000]">Activar suscripción</p>
+            <h2 className="mt-2 text-2xl font-black text-[#111111]">{item.businessName || `Cuenta ${item.tenantId}`}</h2>
+            <p className="mt-2 text-sm font-semibold text-[#746A5D]">Elige cuánto tiempo estará activo el plan.</p>
+          </div>
+          <button type="button" aria-label="Cerrar" onClick={onClose} className="rounded-xl border border-[#E9DED0] p-2"><X size={18} /></button>
+        </div>
+        {error && <div className="mt-4 rounded-xl border border-red-100 bg-red-50 p-3 text-sm font-bold text-red-700">{error}</div>}
+        <div className="mt-5 grid gap-3">
+          {cycleOptions.map(([value, label]) => (
+            <label key={value} className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-4 text-sm font-black ${cycle === value ? "border-emerald-600 bg-emerald-50 text-emerald-900" : "border-[#E9DED0] text-[#746A5D]"}`}>
+              <input type="radio" name="activation-cycle" value={value} checked={cycle === value} onChange={() => onCycleChange(value)} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div className="mt-6 flex justify-end gap-3">
+          <button type="button" onClick={onClose} disabled={saving} className="rounded-xl border border-[#E1D4C1] px-4 py-3 text-sm font-black">Cancelar</button>
+          <button type="button" onClick={onActivate} disabled={saving} className="rounded-xl bg-emerald-700 px-5 py-3 text-sm font-black text-white disabled:opacity-60">{saving ? "Activando…" : "Activar plan"}</button>
+        </div>
+      </section>
     </div>
   );
 }

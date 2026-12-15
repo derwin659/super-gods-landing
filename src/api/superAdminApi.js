@@ -109,8 +109,9 @@ export const superAdminApi = {
     });
   },
 
-  activateTenant(tenantId) {
-    return request(`/api/super-admin/tenants/${tenantId}/activate`, {
+  activateTenant(tenantId, billingCycle = "MONTHLY") {
+    const cycle = encodeURIComponent(String(billingCycle || "MONTHLY").trim().toUpperCase());
+    return request(`/api/super-admin/tenants/${tenantId}/activate?billingCycle=${cycle}`, {
       method: "PUT",
     });
   },
