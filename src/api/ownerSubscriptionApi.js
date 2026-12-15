@@ -197,9 +197,9 @@ export function monthlyPrice(plan, planPrices = []) {
 export function discountPercent(billing) {
   switch (String(billing || '').toUpperCase()) {
     case 'SEMIANNUAL':
-      return 0.10;
-    case 'ANNUAL':
       return 0.20;
+    case 'ANNUAL':
+      return 0.30;
     case 'MONTHLY':
     default:
       return 0;

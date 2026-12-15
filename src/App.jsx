@@ -74,6 +74,7 @@ import OwnerWhatsappSettingsPage from './pages/owner/OwnerWhatsappSettingsPage';
 import OwnerElectronicInvoicingPage from './pages/owner/OwnerElectronicInvoicingPage';
 import OwnerPrinterSettingsPage from './pages/owner/OwnerPrinterSettingsPage';
 import { getPublicSubscriptionPrices } from './api/publicSubscriptionPricingApi';
+import { basePrice, discountPercent, finalPrice } from './api/ownerSubscriptionApi';
 import {
   buildPriceMap,
   COUNTRY_PRICE_OPTIONS,
@@ -103,6 +104,7 @@ const buildWhatsAppUrl = (message) => {
 
 function PublicHomePage() {
   const [pricingCountry, setPricingCountry] = useState(getInitialPricingCountry);
+  const [billingPeriod, setBillingPeriod] = useState('ANNUAL');
   const [remotePrices, setRemotePrices] = useState([]);
   const [featuredCustomers, setFeaturedCustomers] = useState([]);
   const publicPriceMap = useMemo(() => buildPriceMap(remotePrices), [remotePrices]);
@@ -256,14 +258,14 @@ function PublicHomePage() {
   const plans = [
     {
       name: 'Starter',
-      price: formatSubscriptionPrice(getPlanPriceFromMap('STARTER', pricingCountry, publicPriceMap)),
+      monthlyPrice: getPlanPriceFromMap('STARTER', pricingCountry, publicPriceMap),
       badge: '1 sede',
       description: 'Para una sede que necesita agenda, caja y fidelización.',
       items: ['1 sede', '5 profesionales', '1 admin', 'Caja y puntos'],
     },
     {
       name: 'Growth',
-      price: formatSubscriptionPrice(getPlanPriceFromMap('GROWTH', pricingCountry, publicPriceMap)),
+      monthlyPrice: getPlanPriceFromMap('GROWTH', pricingCountry, publicPriceMap),
       badge: 'Recomendado',
       highlighted: true,
       description: 'Para crecer con 2 sedes, reportes, promociones e IA.',
@@ -271,19 +273,42 @@ function PublicHomePage() {
     },
     {
       name: 'Pro',
-      price: formatSubscriptionPrice(getPlanPriceFromMap('PRO', pricingCountry, publicPriceMap)),
+      monthlyPrice: getPlanPriceFromMap('PRO', pricingCountry, publicPriceMap),
       badge: 'Multi sede',
       description: 'Para marcas con más control operativo y equipo grande.',
       items: ['3 sedes', '18 profesionales', '6 admins', 'Reportes avanzados'],
     },
     {
       name: 'Enterprise',
-      price: formatSubscriptionPrice(getPlanPriceFromMap('ENTERPRISE', pricingCountry, publicPriceMap)),
+      monthlyPrice: getPlanPriceFromMap('ENTERPRISE', pricingCountry, publicPriceMap),
       badge: 'Desde',
       description: 'Para cadenas, expansión y acuerdos comerciales a medida.',
       items: ['Sedes ilimitadas', 'Equipo ilimitado', 'Onboarding', 'Soporte prioritario'],
     },
   ];
+
+  const billingOptions = [
+    { value: 'MONTHLY', label: 'Mensual', months: 1 },
+    { value: 'SEMIANNUAL', label: '6 meses · 20% menos', months: 6 },
+    { value: 'ANNUAL', label: 'Anual · 30% menos', months: 12 },
+  ];
+  const selectedBilling = billingOptions.find((option) => option.value === billingPeriod) || billingOptions[2];
+  const selectedDiscount = discountPercent(billingPeriod);
+  const pricedPlans = plans.map((plan) => {
+    const planCode = plan.name.toUpperCase();
+    const regularTotal = basePrice(planCode, billingPeriod, remotePrices);
+    const promotionalTotal = finalPrice(planCode, billingPeriod, remotePrices);
+    return {
+      ...plan,
+      regularMonthly: formatSubscriptionPrice(plan.monthlyPrice),
+      promotionalMonthly: formatSubscriptionPrice({
+        amount: promotionalTotal / selectedBilling.months,
+        currency: plan.monthlyPrice.currency,
+      }),
+      regularTotal: formatSubscriptionPrice({ amount: regularTotal, currency: plan.monthlyPrice.currency }),
+      promotionalTotal: formatSubscriptionPrice({ amount: promotionalTotal, currency: plan.monthlyPrice.currency }),
+    };
+  });
 
   const planComparison = [
     { feature: 'Reservas online', starter: 'Incluido', growth: 'Incluido', pro: 'Incluido', enterprise: 'Incluido' },
@@ -962,8 +987,24 @@ function PublicHomePage() {
               </select>
             </div>
 
+            <div className="mx-auto mt-3 flex max-w-2xl flex-wrap justify-center gap-2" aria-label="Frecuencia de pago">
+              {billingOptions.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => setBillingPeriod(option.value)}
+                  aria-pressed={billingPeriod === option.value}
+                  className={billingPeriod === option.value
+                    ? 'rounded-full bg-[#0F2A5F] px-4 py-2.5 text-sm font-black text-white shadow-lg'
+                    : 'rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-slate-600 hover:border-blue-300'}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+
             <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              {plans.map((plan) => (
+              {pricedPlans.map((plan) => (
                 <div
                   key={plan.name}
                   className={
@@ -975,9 +1016,18 @@ function PublicHomePage() {
                   <div className={plan.highlighted ? 'inline-flex w-fit rounded-full bg-white/15 px-3 py-1.5 text-[11px] font-black text-blue-100' : 'inline-flex w-fit rounded-full bg-blue-50 px-3 py-1.5 text-[11px] font-black text-blue-700'}>{plan.badge}</div>
                   <h3 className="mt-4 text-xl font-black">{plan.name}</h3>
                   <div className="mt-3 min-h-[44px]">
-                    <p className="break-words text-[clamp(1.7rem,2.1vw,2.35rem)] font-black leading-none tracking-tight">{plan.price}</p>
-                    <p className={plan.highlighted ? 'mt-1 text-xs font-bold text-blue-100' : 'mt-1 text-xs font-bold text-slate-500'}>/ mes</p>
+                    <p className="break-words text-[clamp(1.7rem,2.1vw,2.35rem)] font-black leading-none tracking-tight">{plan.promotionalMonthly}</p>
+                    <p className={plan.highlighted ? 'mt-1 text-xs font-bold text-blue-100' : 'mt-1 text-xs font-bold text-slate-500'}>
+                      {selectedDiscount > 0 ? `/ mes al pagar ${selectedBilling.months} meses` : '/ mes'}
+                    </p>
                   </div>
+                  {selectedDiscount > 0 && (
+                    <div className={plan.highlighted ? 'mt-2 text-xs font-semibold text-blue-100' : 'mt-2 text-xs font-semibold text-slate-500'}>
+                      <span className="line-through">{plan.regularMonthly}/mes</span>
+                      <span className={`ml-2 font-black ${plan.highlighted ? 'text-emerald-300' : 'text-emerald-700'}`}>-{Math.round(selectedDiscount * 100)}%</span>
+                      <p className="mt-1">{plan.promotionalTotal} cada {selectedBilling.months} meses (antes {plan.regularTotal})</p>
+                    </div>
+                  )}
                   <p className={plan.highlighted ? 'mt-3 min-h-[60px] text-[13px] font-medium leading-5 text-blue-100' : 'mt-3 min-h-[60px] text-[13px] font-medium leading-5 text-slate-600'}>{plan.description}</p>
                   <div className="mt-4 grid gap-2">
                     {plan.items.map((item) => (
@@ -994,7 +1044,7 @@ function PublicHomePage() {
               ))}
             </div>
 
-            <p className="mt-6 text-center text-sm font-semibold text-slate-500">Precio de lanzamiento. 10% de descuento pagando 6 meses. 20% de descuento pagando anual.</p>
+            <p className="mt-6 text-center text-sm font-semibold text-slate-500">Precios promocionales calculados sobre el precio mensual publicado: 20% de descuento pagando 6 meses y 30% pagando anual.</p>
             <p className="mx-auto mt-3 max-w-3xl text-center text-xs font-semibold leading-6 text-slate-400">
               En Perú el pago se gestiona de forma local. Para otros países, el cobro internacional se procesa con Paddle y el monto final puede variar levemente por conversión de moneda, impuestos o comisiones del medio de pago.
             </p>

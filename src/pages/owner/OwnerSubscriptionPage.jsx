@@ -90,13 +90,13 @@ const BILLING_OPTIONS = [
     id: 'SEMIANNUAL',
     label: 'Semestral',
     description: '6 meses',
-    discount: '10% OFF',
+    discount: '20% OFF',
   },
   {
     id: 'ANNUAL',
     label: 'Anual',
     description: '12 meses',
-    discount: '20% OFF',
+    discount: '30% OFF',
   },
 ];
 
