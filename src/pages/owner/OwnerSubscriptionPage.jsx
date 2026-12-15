@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
@@ -31,7 +31,7 @@ import {
 } from '../../api/ownerSubscriptionApi';
 import { formatTenantMoney } from '../../utils/tenantMoney';
 import { readBusinessLabels } from '../../utils/businessLabels';
-import { openPaddleCheckout } from '../../utils/paddleCheckout';
+import { openPaddleCheckout, previewPaddlePrices } from '../../utils/paddleCheckout';
 
 const PLAN_OPTIONS = [
   {
@@ -175,7 +175,9 @@ function StatCard({ icon: Icon, label, value, helper, tone = 'neutral' }) {
 function PlanCard({ plan, selected, onSelect, currencyCode }) {
   const Icon = plan.icon;
   const tone = toneClasses(plan.tone);
-  const priceText = currency(plan.price, currencyCode);
+  const priceText = plan.price === null
+    ? plan.priceMessage
+    : plan.formattedPrice || currency(plan.price, currencyCode);
 
   return (
     <button
@@ -205,12 +207,12 @@ function PlanCard({ plan, selected, onSelect, currencyCode }) {
           <span
             className="max-w-full break-words font-black leading-none tracking-tight"
             style={{
-              fontSize: priceText.length > 13 ? '1.85rem' : '2.25rem',
+              fontSize: plan.price === null ? '1rem' : priceText.length > 13 ? '1.85rem' : '2.25rem',
             }}
           >
             {priceText}
           </span>
-          <span className="text-xs font-black opacity-60">/ mes</span>
+          <span className="text-xs font-black opacity-60">{plan.price === null ? 'Precio Paddle' : '/ mes'}</span>
         </div>
       </div>
 
@@ -280,19 +282,48 @@ export default function OwnerSubscriptionPage() {
   const [sending, setSending] = useState(false);
   const [openingCheckout, setOpeningCheckout] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
+  const [paddleQuotes, setPaddleQuotes] = useState({});
+  const [quoteLoadingKeys, setQuoteLoadingKeys] = useState([]);
+  const [quoteErrors, setQuoteErrors] = useState({});
+  const inFlightQuoteKeys = useRef(new Set());
 
   const planPrices = subscription?.planPrices || [];
   const activeCurrency = planPrices[0]?.currency || subscription?.currency || '';
-  const regularPrice = basePrice(selectedPlan, selectedBilling, planPrices);
-  const amount = finalPrice(selectedPlan, selectedBilling, planPrices);
+  const activeCountryCode = planPrices[0]?.countryCode || subscription?.countryCode || '';
   const discount = discountPercent(selectedBilling);
+  const billingMonths = selectedBilling === 'ANNUAL' ? 12 : selectedBilling === 'SEMIANNUAL' ? 6 : 1;
+  const selectedQuoteKey = `${selectedPlan}:${selectedBilling}`;
+  const monthlyQuoteKey = `${selectedPlan}:MONTHLY`;
+  const selectedPaddleQuote = paddleQuotes[selectedQuoteKey];
+  const monthlyPaddleQuote = paddleQuotes[monthlyQuoteKey];
+  const monthlyQuoteLoading = quoteLoadingKeys.includes(monthlyQuoteKey);
+  const monthlyQuoteError = quoteErrors[monthlyQuoteKey];
+  const displayedMonthlyPrice = monthlyPaddleQuote?.amount
+    ?? (selectedPaddleQuote?.amount > 0
+      ? selectedPaddleQuote.amount / (billingMonths * (1 - discount))
+      : monthlyPrice(selectedPlan, planPrices));
+  const displayedCurrency = selectedPaddleQuote?.currency || monthlyPaddleQuote?.currency || activeCurrency;
+  const regularPrice = selectedPaddleQuote?.amount > 0
+    ? selectedPaddleQuote.amount / (1 - discount)
+    : basePrice(selectedPlan, selectedBilling, planPrices);
+  const amount = selectedPaddleQuote?.amount > 0
+    ? selectedPaddleQuote.amount
+    : finalPrice(selectedPlan, selectedBilling, planPrices);
   const discountAmount = regularPrice - amount;
   const visiblePlans = useMemo(
-    () => PLAN_OPTIONS.map((plan) => ({
-      ...plan,
-      price: monthlyPrice(plan.id, planPrices),
-    })),
-    [planPrices]
+    () => PLAN_OPTIONS.map((plan) => {
+      const quoteKey = `${plan.id}:MONTHLY`;
+      const quote = paddleQuotes[quoteKey];
+      const quoteLoading = quoteLoadingKeys.includes(quoteKey);
+      const quoteError = quoteErrors[quoteKey];
+      return {
+        ...plan,
+        price: quote?.amount > 0 ? quote.amount : quoteLoading || quoteError ? null : monthlyPrice(plan.id, planPrices),
+        formattedPrice: quote?.formattedTotal || '',
+        priceMessage: quoteLoading ? 'Consultando Paddle…' : quoteError ? 'Precio Paddle no disponible' : 'Consultando Paddle…',
+      };
+    }),
+    [planPrices, paddleQuotes, quoteLoadingKeys, quoteErrors]
   );
 
   const currentActive = isSubscriptionActive(subscription);
@@ -322,9 +353,7 @@ export default function OwnerSubscriptionPage() {
   const manualPaymentReferenceValue = normalizedCurrency === 'PEN'
     ? '958062847'
     : 'Coordinar por WhatsApp con soporte';
-  const availableBillingOptions = supportsLocalManualPayment
-    ? BILLING_OPTIONS
-    : BILLING_OPTIONS.filter((option) => option.id === 'MONTHLY');
+  const availableBillingOptions = BILLING_OPTIONS;
 
   async function load() {
     setLoading(true);
@@ -350,10 +379,79 @@ export default function OwnerSubscriptionPage() {
   }, []);
 
   useEffect(() => {
-    if (!loading && !supportsLocalManualPayment && selectedBilling !== 'MONTHLY') {
-      setSelectedBilling('MONTHLY');
-    }
-  }, [supportsLocalManualPayment, loading, selectedBilling]);
+    if (loading || !subscription?.tenantId) return undefined;
+
+    const priceKeys = new Set([
+      ...PLAN_OPTIONS.map((plan) => `${plan.id}:MONTHLY`),
+      selectedQuoteKey,
+    ]);
+    const missingKeys = [...priceKeys].filter((key) => !paddleQuotes[key] && !quoteErrors[key] && !inFlightQuoteKeys.current.has(key));
+    if (!missingKeys.length) return undefined;
+
+    setQuoteLoadingKeys((current) => [...new Set([...current, ...missingKeys])]);
+    missingKeys.forEach((key) => inFlightQuoteKeys.current.add(key));
+
+    Promise.all(missingKeys.map(async (key) => {
+      const [plan, billingCycle] = key.split(':');
+      try {
+        const checkoutConfig = await createSubscriptionCheckout({ plan, billingCycle });
+        if (!checkoutConfig?.priceId && !checkoutConfig?.checkoutUrl) {
+          throw new Error('Paddle no devolvió un precio para este plan y periodo.');
+        }
+        return { key, checkoutConfig };
+      } catch (error) {
+        return { key, error };
+      }
+    })).then(async (results) => {
+      const priceConfigs = results.filter((result) => result.checkoutConfig?.priceId);
+      const directConfigs = results.filter((result) => result.checkoutConfig?.checkoutUrl && !result.checkoutConfig?.priceId);
+      const failedConfigs = results.filter((result) => result.error);
+
+      failedConfigs.forEach(({ key, error }) => {
+        setQuoteErrors((current) => ({
+          ...current,
+          [key]: error?.message || 'No se pudo consultar el precio de Paddle.',
+        }));
+      });
+
+      directConfigs.forEach(({ key, checkoutConfig }) => {
+        if (Number(checkoutConfig.amount) > 0) {
+          setPaddleQuotes((current) => ({ ...current, [key]: checkoutConfig }));
+          setQuoteErrors((current) => ({ ...current, [key]: '' }));
+        } else {
+          setQuoteErrors((current) => ({ ...current, [key]: 'Paddle no devolvió el importe de este precio.' }));
+        }
+      });
+
+      if (priceConfigs.length) {
+        try {
+          const previews = await previewPaddlePrices({
+            items: priceConfigs.map(({ checkoutConfig }) => ({ priceId: checkoutConfig.priceId, quantity: 1 })),
+            countryCode: activeCountryCode || undefined,
+          });
+
+          priceConfigs.forEach(({ key, checkoutConfig }) => {
+            const preview = previews.find((item) => item.priceId === checkoutConfig.priceId);
+            if (!preview?.amount) {
+              setQuoteErrors((current) => ({ ...current, [key]: 'Paddle no devolvió el importe de este precio.' }));
+              return;
+            }
+            setPaddleQuotes((current) => ({ ...current, [key]: { ...checkoutConfig, ...preview } }));
+            setQuoteErrors((current) => ({ ...current, [key]: '' }));
+          });
+        } catch (error) {
+          priceConfigs.forEach(({ key }) => setQuoteErrors((current) => ({
+            ...current,
+            [key]: error?.message || 'No se pudo consultar el precio exacto de Paddle.',
+          })));
+        }
+      }
+    }).finally(() => {
+      missingKeys.forEach((key) => inFlightQuoteKeys.current.delete(key));
+      setQuoteLoadingKeys((current) => current.filter((item) => !missingKeys.includes(item)));
+    });
+    return undefined;
+  }, [loading, subscription?.tenantId, selectedQuoteKey, paddleQuotes, quoteErrors, quoteLoadingKeys]);
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -407,10 +505,15 @@ export default function OwnerSubscriptionPage() {
     setOpeningCheckout(true);
 
     try {
-      const checkout = await createSubscriptionCheckout({
-        plan: selectedPlan,
-        billingCycle: selectedBilling,
-      });
+      const checkout = paddleQuotes[selectedQuoteKey] || await createSubscriptionCheckout({
+          plan: selectedPlan,
+          billingCycle: selectedBilling,
+        });
+
+      if (Number(checkout?.amount) > 0) {
+        setPaddleQuotes((current) => ({ ...current, [selectedQuoteKey]: checkout }));
+        setQuoteErrors((current) => ({ ...current, [selectedQuoteKey]: '' }));
+      }
 
       if (checkout?.priceId) {
         await openPaddleCheckout({
@@ -583,12 +686,6 @@ export default function OwnerSubscriptionPage() {
                     />
                   ))}
                 </div>
-
-                {!supportsLocalManualPayment && (
-                  <p className="mt-4 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-bold leading-6 text-emerald-800">
-                    El cobro automatico internacional esta habilitado en ciclo mensual. Los planes semestral y anual se activaran cuando creemos esos precios recurrentes en Paddle.
-                  </p>
-                )}
               </section>
 
               {['GROWTH', 'PRO', 'ENTERPRISE'].includes(selectedPlan) && (
@@ -625,17 +722,26 @@ export default function OwnerSubscriptionPage() {
                 <div className="mt-5 rounded-[26px] border border-violet-100 bg-violet-50 p-5">
                   <div className="flex items-center justify-between text-sm font-black text-violet-700">
                     <span>Precio mensual</span>
-                    <span>{currency(monthlyPrice(selectedPlan, planPrices), activeCurrency)}</span>
+                    <span>
+                      {monthlyPaddleQuote?.formattedTotal
+                        || (monthlyQuoteLoading ? 'Consultando Paddle…' : monthlyQuoteError ? 'No disponible' : currency(displayedMonthlyPrice, displayedCurrency))}
+                    </span>
                   </div>
 
                   <div className="mt-3 flex items-center justify-between text-sm font-black text-violet-700">
                     <span>Precio regular</span>
                     <span className={discount > 0 ? 'line-through opacity-60' : ''}>
-                      {currency(regularPrice, activeCurrency)}
+                      {selectedPaddleQuote?.amount > 0
+                        ? currency(regularPrice, displayedCurrency)
+                        : quoteLoadingKeys.includes(selectedQuoteKey)
+                          ? 'Consultando Paddle…'
+                          : quoteErrors[selectedQuoteKey]
+                            ? 'No disponible'
+                            : currency(regularPrice, displayedCurrency)}
                     </span>
                   </div>
 
-                  {discount > 0 && (
+                  {discount > 0 && selectedPaddleQuote?.amount > 0 && (
                     <div className="mt-3 flex items-center justify-between text-sm font-black text-emerald-700">
                       <span>Descuento {(discount * 100).toFixed(0)}%</span>
                       <span>- {currency(discountAmount, activeCurrency)}</span>
@@ -644,11 +750,22 @@ export default function OwnerSubscriptionPage() {
 
                   <div className="mt-5 border-t border-violet-200 pt-4">
                     <div className="text-xs font-black uppercase tracking-[0.18em] text-violet-500">
-                      Monto final
+                      Monto final · {billingLabel(selectedBilling)}
                     </div>
                     <div className="mt-2 break-words text-[clamp(2rem,3vw,2.75rem)] font-black leading-none text-neutral-950">
-                      {currency(amount, activeCurrency)}
+                      {selectedPaddleQuote?.amount > 0
+                        ? selectedPaddleQuote.formattedTotal || currency(amount, displayedCurrency)
+                        : quoteLoadingKeys.includes(selectedQuoteKey)
+                          ? 'Consultando Paddle…'
+                          : quoteErrors[selectedQuoteKey]
+                            ? 'Precio no disponible'
+                            : currency(amount, displayedCurrency)}
                     </div>
+                    <p className="mt-2 text-xs font-bold text-violet-500">
+                      {quoteLoadingKeys.includes(selectedQuoteKey)
+                        ? 'Consultando el precio exacto en Paddle…'
+                        : quoteErrors[selectedQuoteKey] || (selectedPaddleQuote ? 'Precio confirmado por Paddle' : 'Precio de referencia hasta confirmar en Paddle')}
+                    </p>
                   </div>
                 </div>
 
@@ -685,26 +802,28 @@ export default function OwnerSubscriptionPage() {
                         Pago automatico con tarjeta
                       </div>
                       <div className="text-xs font-bold text-emerald-700">
-                        Registra tu tarjeta una sola vez y la renovacion mensual se cobra automaticamente.
+                        Paddle cobrará automáticamente según el ciclo de facturación que elijas.
                       </div>
                     </div>
                   </div>
 
-                  {selectedBilling === 'MONTHLY' ? (
-                    <button
-                      type="button"
-                      onClick={handleInternationalCheckout}
-                      disabled={openingCheckout}
-                      className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-5 py-4 text-sm font-black text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      <CreditCard size={17} strokeWidth={2.5} />
-                      {openingCheckout ? 'Abriendo checkout...' : `Pagar con tarjeta · ${currency(amount, activeCurrency)}`}
-                    </button>
-                  ) : (
-                    <div className="mt-4 rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-xs font-black leading-5 text-emerald-800">
-                      El cobro automatico con tarjeta esta disponible por ahora para el ciclo mensual. Para semestral o anual usa el reporte de pago local.
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleInternationalCheckout}
+                    disabled={openingCheckout || quoteLoadingKeys.includes(selectedQuoteKey)}
+                    className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-5 py-4 text-sm font-black text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <CreditCard size={17} strokeWidth={2.5} />
+                    {openingCheckout
+                      ? 'Abriendo checkout…'
+                      : quoteLoadingKeys.includes(selectedQuoteKey)
+                        ? 'Consultando precio…'
+                        : selectedPaddleQuote?.amount > 0
+                          ? `Pagar con tarjeta · ${selectedPaddleQuote.formattedTotal || currency(amount, displayedCurrency)}`
+                          : quoteErrors[selectedQuoteKey]
+                            ? 'Reintentar precio en Paddle'
+                            : 'Pagar con tarjeta'}
+                  </button>
                 </div>
                 )
               </section>
