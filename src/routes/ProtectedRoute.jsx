@@ -1,8 +1,9 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function ProtectedRoute({ children, allowedRoles = [] }) {
   const { session, checkingSession, isAuthenticated } = useAuth();
+  const location = useLocation();
 
   if (checkingSession) {
     return (
@@ -15,7 +16,7 @@ export default function ProtectedRoute({ children, allowedRoles = [] }) {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" replace state={{ from: location }} />;
   }
 
   const role = String(session?.role || '').toUpperCase();

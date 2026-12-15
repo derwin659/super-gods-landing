@@ -14,7 +14,6 @@ import {
   Sparkles,
   Store,
   UsersRound,
-  WandSparkles,
 } from 'lucide-react';
 import {
   basePrice,
@@ -52,7 +51,7 @@ const PLAN_OPTIONS = [
     badge: 'Más recomendado',
     description: 'Para negocios con dos sedes o equipos que necesitan promociones, reportes y más control.',
     limits: '2 sedes · 10 profesionales · 3 admins',
-    features: ['Todo Starter', 'Promociones', 'Reportes por sede', 'Gods AI Pro incluido'],
+    features: ['Todo Starter', 'Promociones', 'Reportes por sede'],
     icon: Building2,
     tone: 'neutral',
   },
@@ -269,6 +268,15 @@ function BillingButton({ option, selected, onSelect }) {
 
 export default function OwnerSubscriptionPage() {
   const labels = readBusinessLabels();
+  const renewalLinkOptions = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    const requestedPlan = String(params.get('plan') || '').trim().toUpperCase();
+    const requestedCycle = String(params.get('cycle') || '').trim().toUpperCase();
+    return {
+      plan: PLAN_OPTIONS.some((plan) => plan.id === requestedPlan) ? requestedPlan : null,
+      cycle: BILLING_OPTIONS.some((option) => option.id === requestedCycle) ? requestedCycle : null,
+    };
+  }, []);
   const [subscription, setSubscription] = useState(null);
   const [selectedPlan, setSelectedPlan] = useState('GROWTH');
   const [selectedBilling, setSelectedBilling] = useState('MONTHLY');
@@ -362,8 +370,8 @@ export default function OwnerSubscriptionPage() {
     try {
       const data = await getCurrentSubscription();
       setSubscription(data);
-      setSelectedPlan(data.publicPlan || data.plan || 'GROWTH');
-      setSelectedBilling(data.billingCycle || 'MONTHLY');
+      setSelectedPlan(renewalLinkOptions.plan || data.publicPlan || data.plan || 'GROWTH');
+      setSelectedBilling(renewalLinkOptions.cycle || data.billingCycle || 'MONTHLY');
     } catch (error) {
       setMessage({
         type: 'error',
@@ -688,25 +696,6 @@ export default function OwnerSubscriptionPage() {
                 </div>
               </section>
 
-              {['GROWTH', 'PRO', 'ENTERPRISE'].includes(selectedPlan) && (
-                <section className="rounded-[34px] border border-amber-200 bg-amber-50 p-6 shadow-[0_18px_45px_rgba(245,158,11,0.10)]">
-                  <div className="flex items-start gap-4">
-                    <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-amber-700">
-                      <WandSparkles size={25} strokeWidth={2.5} />
-                    </div>
-
-                    <div>
-                      <h3 className="text-2xl font-black text-amber-900">
-                        Gods AI · uso justo
-                      </h3>
-
-                      <p className="mt-2 text-sm font-bold leading-6 text-amber-800">
-                        Incluye una referencia comercial de hasta 50 generaciones por mes. Si más adelante excedes el uso, puedes ampliar con paquetes adicionales.
-                      </p>
-                    </div>
-                  </div>
-                </section>
-              )}
             </div>
 
             <aside className="space-y-5">

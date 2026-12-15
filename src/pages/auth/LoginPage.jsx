@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -35,6 +35,7 @@ import { useI18n } from '../../i18n/I18nProvider';
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { signIn } = useAuth();
   const { t } = useI18n();
 
@@ -92,7 +93,11 @@ export default function LoginPage() {
         return;
       }
 
-      navigate(result.redirectTo, { replace: true });
+      const requestedPath = location.state?.from;
+      const returnTo = requestedPath?.pathname?.startsWith('/owner/')
+        ? `${requestedPath.pathname}${requestedPath.search || ''}${requestedPath.hash || ''}`
+        : result.redirectTo;
+      navigate(returnTo, { replace: true });
     } catch (error) {
       setErrorMsg(error.message || 'No se pudo iniciar sesión.');
     } finally {
@@ -106,7 +111,11 @@ export default function LoginPage() {
 
     try {
       const result = await signIn({ email, password, mode, access });
-      navigate(result.redirectTo, { replace: true });
+      const requestedPath = location.state?.from;
+      const returnTo = requestedPath?.pathname?.startsWith('/owner/')
+        ? `${requestedPath.pathname}${requestedPath.search || ''}${requestedPath.hash || ''}`
+        : result.redirectTo;
+      navigate(returnTo, { replace: true });
     } catch (error) {
       setErrorMsg(error.message || 'No se pudo iniciar sesión en esta sede.');
       setPendingAccesses([]);
