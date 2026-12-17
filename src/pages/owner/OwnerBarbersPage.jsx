@@ -18,6 +18,7 @@ import {
   disableOwnerProfessionalProfile,
   updateOwnerBarber,
   updateOwnerBarberStatus,
+  restoreOwnerBarber,
   updateOwnerBarberCompensation,
   uploadOwnerBarberPhoto,
 } from '../../api/ownerBarbersApi';
@@ -858,7 +859,53 @@ function ToggleConfirmModal({ barber, onCancel, onConfirm, saving }) {
   );
 }
 
-function BarberCard({ barber, onEdit, onToggle, onDeletePhoto, onServices, onCommissions, onDelete }) {
+function RestoreBarberModal({ barber, branches, onCancel, onConfirm, saving }) {
+  const availableBranches = branches.filter((branch) => branch.activo !== false && branch.active !== false);
+  const [selectedBranchIds, setSelectedBranchIds] = useState(() => {
+    const first = availableBranches[0];
+    const id = first?.id ?? first?.branchId;
+    return id == null ? [] : [String(id)];
+  });
+  const labels = useBusinessLabels();
+
+  function toggleBranch(id) {
+    setSelectedBranchIds((current) => current.includes(String(id))
+      ? current.filter((item) => item !== String(id))
+      : [...current, String(id)]);
+  }
+
+  return (
+    <ModalShell title={'Reactivar ' + labels.professionalSingular} subtitle="Restaurar perfil" onClose={onCancel} maxWidth="max-w-xl">
+      <div className="space-y-5">
+        <div className="rounded-[26px] border border-emerald-200 bg-emerald-50 p-5">
+          <div className="text-3xl">✅</div>
+          <h3 className="mt-3 text-xl font-black text-neutral-950">{fullName(barber)} volverá a trabajar</h3>
+          <p className="mt-2 text-sm leading-6 text-neutral-600">Se recuperará el mismo perfil y acceso. Su historial se conserva. Selecciona las sedes donde atenderá; luego configura otra vez sus servicios, comisiones y horarios.</p>
+        </div>
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-black text-neutral-800">Sedes de trabajo</legend>
+          {availableBranches.length === 0 ? (
+            <p className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm font-bold text-amber-900">No hay sedes activas para asignar. Activa una sede y vuelve a intentarlo.</p>
+          ) : availableBranches.map((branch) => {
+            const id = String(branch.id ?? branch.branchId);
+            return (
+              <label key={id} className="flex cursor-pointer items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-4 font-bold text-neutral-800">
+                <input type="checkbox" checked={selectedBranchIds.includes(id)} onChange={() => toggleBranch(id)} className="h-5 w-5 accent-emerald-600" />
+                {branch.name || branch.nombre || branch.branchName || `Sede ${id}`}
+              </label>
+            );
+          })}
+        </fieldset>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button type="button" onClick={onCancel} disabled={saving} className="rounded-2xl border border-neutral-200 bg-white px-5 py-4 font-black text-neutral-700">Cancelar</button>
+          <button type="button" onClick={() => onConfirm(selectedBranchIds.map(Number))} disabled={saving || selectedBranchIds.length === 0 || availableBranches.length === 0} className="rounded-2xl bg-emerald-600 px-5 py-4 font-black text-white disabled:opacity-50">{saving ? 'Reactivando...' : 'Reactivar personal'}</button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+}
+
+function BarberCard({ barber, onEdit, onToggle, onDeletePhoto, onServices, onCommissions, onDelete, onRestore }) {
   const labels = useBusinessLabels();
   const retired = Boolean(barber.retiredAt);
   const active = !retired && barber.activo !== false;
@@ -923,7 +970,11 @@ function BarberCard({ barber, onEdit, onToggle, onDeletePhoto, onServices, onCom
         </div>
       </div>
 
-      {!retired && <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      {retired ? (
+        <div className="mt-5">
+          <button type="button" onClick={onRestore} className="w-full rounded-2xl bg-emerald-600 px-5 py-4 text-sm font-black text-white hover:bg-emerald-700">Reactivar personal</button>
+        </div>
+      ) : <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <button
           type="button"
           onClick={onServices}
@@ -1195,6 +1246,8 @@ export default function OwnerBarbersPage() {
   const [showCreate, setShowCreate] = useState(false);
 
   const [toggleBarber, setToggleBarber] = useState(null);
+  const [restoreBarberItem, setRestoreBarberItem] = useState(null);
+  const [restoreSaving, setRestoreSaving] = useState(false);
   const [deleteBarberItem, setDeleteBarberItem] = useState(null);
   const [toggleSaving, setToggleSaving] = useState(false);
   const [ownerProfessional, setOwnerProfessional] = useState({ enabled: false, branches: [] });
@@ -1208,7 +1261,7 @@ export default function OwnerBarbersPage() {
 
     try {
       const [barberData, branchData, ownerProfile, serviceData] = await Promise.all([
-        getOwnerBarbers({ branchId: branchId || undefined, includeInactive: true }),
+        getOwnerBarbers({ includeInactive: true }),
         getOwnerBranchesForBarbers(),
         isOwnerSession ? getOwnerProfessionalProfile() : Promise.resolve(null),
         getOwnerServices({ onlyActive: true }),
@@ -1238,6 +1291,7 @@ export default function OwnerBarbersPage() {
 
     return barbers.filter((item) => {
       const retired = Boolean(item.retiredAt);
+      if (branchId && !retired && !barberBranchIds(item).map(String).includes(String(branchId))) return false;
       if (statusFilter === 'ACTIVE' && (retired || item.activo === false)) return false;
       if (statusFilter === 'INACTIVE' && (retired || item.activo !== false)) return false;
       if (statusFilter === 'RETIRED' && !retired) return false;
@@ -1342,6 +1396,21 @@ export default function OwnerBarbersPage() {
       await loadAll();
     } catch (error) {
       setErrorMsg(error.message || 'No se pudo eliminar la foto.');
+    }
+  }
+
+  async function handleRestoreBarber(branchIds) {
+    if (!restoreBarberItem || branchIds.length === 0) return;
+    setRestoreSaving(true);
+    setErrorMsg('');
+    try {
+      await restoreOwnerBarber({ barberId: getBarberId(restoreBarberItem), branchIds });
+      setRestoreBarberItem(null);
+      await loadAll();
+    } catch (error) {
+      setErrorMsg(error.message || 'No se pudo reactivar al profesional.');
+    } finally {
+      setRestoreSaving(false);
     }
   }
 
@@ -1514,6 +1583,7 @@ export default function OwnerBarbersPage() {
               onToggle={() => setToggleBarber(barber)}
               onDeletePhoto={() => handleDeletePhoto(barber)}
               onDelete={() => setDeleteBarberItem(barber)}
+              onRestore={() => setRestoreBarberItem(barber)}
             />
           ))}
         </section>
@@ -1556,6 +1626,16 @@ export default function OwnerBarbersPage() {
           saving={toggleSaving}
           onCancel={() => setToggleBarber(null)}
           onConfirm={handleToggleConfirm}
+        />
+      )}
+
+      {restoreBarberItem && (
+        <RestoreBarberModal
+          barber={restoreBarberItem}
+          branches={branches}
+          saving={restoreSaving}
+          onCancel={() => setRestoreBarberItem(null)}
+          onConfirm={handleRestoreBarber}
         />
       )}
     </div>

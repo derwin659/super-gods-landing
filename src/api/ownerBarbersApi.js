@@ -42,6 +42,13 @@ export async function updateOwnerBarberStatus({ barberId, activo }) {
   });
 }
 
+export async function restoreOwnerBarber({ barberId, branchIds }) {
+  return apiRequest(`/api/owner/barbers/${barberId}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ branchIds }),
+  });
+}
+
 export async function uploadOwnerBarberPhoto({ barberId, file }) {
   const token = getToken();
   const formData = new FormData();
